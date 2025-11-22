@@ -29,6 +29,9 @@ const SERVER_FETCH_TIMEOUT_MS =
 const rateMap = new Map(); // ip -> [timestamp, timestamp, ...]
 const cacheMap = new Map(); // key -> { value, expiresAt }
 
+// Allow temporary insecure client-provided keys when explicitly enabled
+const ALLOW_INSECURE_KEY = process.env.ALLOW_INSECURE_KEY === "true";
+
 function recordRequestAndCheck(ip) {
   const now = Date.now();
   const windowStart = now - RATE_LIMIT_WINDOW_MS;
@@ -144,7 +147,12 @@ app.post("/api/translate", async (req, res) => {
     res.setHeader("X-Cache", "MISS");
 
     const env = getEnv();
-    if (!env.apiKey)
+    // Resolve API key: prefer server env, allow temporary client-provided key when enabled
+    let apiKey = env.apiKey;
+    if (!apiKey && ALLOW_INSECURE_KEY) {
+      apiKey = req.headers["x-rapidapi-key"] || req.body?.apiKey || null;
+    }
+    if (!apiKey)
       return res.status(503).json({
         error: "Server misconfiguration: RAPIDAPI_KEY not set",
         help: "Set RAPIDAPI_KEY in your Render (or host) environment variables and redeploy",
@@ -153,7 +161,7 @@ app.post("/api/translate", async (req, res) => {
     const url = `https://${env.apiHost}${env.translatePath}`;
     const { ok, status, data } = await proxyPost(
       url,
-      makeHeaders(env.apiKey, env.apiHost),
+      makeHeaders(apiKey, env.apiHost),
       { q: text, target, source, format: "text" }
     );
     if (!ok)
@@ -198,7 +206,11 @@ app.post("/api/detect", async (req, res) => {
       return res.status(429).json({ error: "Rate limit exceeded" });
 
     const env = getEnv();
-    if (!env.apiKey)
+    let apiKey = env.apiKey;
+    if (!apiKey && ALLOW_INSECURE_KEY) {
+      apiKey = req.headers["x-rapidapi-key"] || req.body?.apiKey || null;
+    }
+    if (!apiKey)
       return res.status(503).json({
         error: "Server misconfiguration: RAPIDAPI_KEY not set",
         help: "Set RAPIDAPI_KEY in your Render (or host) environment variables and redeploy",
@@ -207,7 +219,7 @@ app.post("/api/detect", async (req, res) => {
     const url = `https://${env.apiHost}${env.detectPath}`;
     const { ok, status, data } = await proxyPost(
       url,
-      makeHeaders(env.apiKey, env.apiHost),
+      makeHeaders(apiKey, env.apiHost),
       { q: text }
     );
     if (!ok)
@@ -250,7 +262,11 @@ app.get("/api/languages", async (req, res) => {
     res.setHeader("X-Cache", "MISS");
 
     const env = getEnv();
-    if (!env.apiKey)
+    let apiKey = env.apiKey;
+    if (!apiKey && ALLOW_INSECURE_KEY) {
+      apiKey = req.headers["x-rapidapi-key"] || null;
+    }
+    if (!apiKey)
       return res.status(503).json({
         error: "Server misconfiguration: RAPIDAPI_KEY not set",
         help: "Set RAPIDAPI_KEY in your Render (or host) environment variables and redeploy",
@@ -302,6 +318,37 @@ app.get("/api/health", (req, res) => {
     rateMapEntries: rateMap.size,
     rateLimit: { windowMs: RATE_LIMIT_WINDOW_MS, max: RATE_LIMIT_MAX },
   });
+});
+
+// Admin setup guidance page (helps operators fix missing RAPIDAPI_KEY)
+app.get("/admin/setup", (req, res) => {
+  const html = `<!doctype html>
+  <html>
+  <head><meta charset="utf-8"><title>Setup - Translator App</title>
+  <style>body{font-family:system-ui,Segoe UI,Arial;background:#0b1220;color:#e6eef8;padding:24px} .card{background:#0f1724;padding:20px;border-radius:8px;max-width:900px;margin:24px auto} code{background:#071025;padding:2px 6px;border-radius:4px;color:#8be9fd}</style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Translator App Setup</h1>
+      <p>The translation proxy is not configured: the server requires a RapidAPI key to function.</p>
+      <h2>Quick fix (recommended)</h2>
+      <ol>
+        <li>Log in to your Render dashboard (or host provider).</li>
+        <li>Open the service for this app and set an environment variable named <code>RAPIDAPI_KEY</code> with your RapidAPI key.</li>
+        <li>Redeploy the service.</li>
+      </ol>
+      <h2>Temporary testing option (insecure)</h2>
+      <p>If you cannot update environment variables immediately, you can allow a client-provided key for testing only by setting an environment variable <code>ALLOW_INSECURE_KEY=true</code>. Then you may send the RapidAPI key with requests using the <code>X-RapidAPI-Key</code> header. <strong>Do not enable this in production.</strong></p>
+      <h2>Resources</h2>
+      <ul>
+        <li><a href="https://render.com/docs/environment-variables" target="_blank" rel="noopener">Render: Set environment variables</a></li>
+        <li><a href="https://dashboard.rapidapi.com/" target="_blank" rel="noopener">RapidAPI Dashboard</a></li>
+      </ul>
+    </div>
+  </body>
+  </html>`;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(html);
 });
 
 // Serve static files from dist

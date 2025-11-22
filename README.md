@@ -86,6 +86,41 @@ npm run build
 npm run preview
 ```
 
+## 🚀 Deploy to Render (recommended for production API proxy)
+
+This project can be deployed as a single Render Web Service that serves the built `dist` static site and exposes API endpoints under `/api/*` which proxy RapidAPI requests server-side (keeps the key secret and avoids CORS).
+
+1. In the Render dashboard, create a new **Web Service**.
+
+- Connect your repository and pick the `master` branch (or branch you use).
+- Build Command: `npm run build`
+- Start Command: `npm start`
+- Publish Directory: (not required — the server serves `dist`)
+
+2. Add Environment Variables (render dashboard → Environment):
+
+- `RAPIDAPI_KEY` = your RapidAPI key (server-side secret)
+- Optional overrides (if needed): `RAPIDAPI_HOST`, `RAPIDAPI_TRANSLATE_PATH`, `RAPIDAPI_DETECT_PATH`, `RAPIDAPI_LANGUAGES_PATH`
+
+3. Deploy the service. The Express server will serve the frontend from `dist/` and provide these endpoints:
+
+- `POST /api/translate` — body `{ text, target, source? }` → returns `{ translated }`
+- `POST /api/detect` — body `{ text }` → returns `{ language, confidence }`
+- `GET  /api/languages?target=en` → returns `{ languages: [...] }`
+
+4. Client configuration:
+
+- The app will call `/api/translate` on the same origin, so no client-side `VITE_RAPIDAPI_KEY` is required in production. Keep `VITE_RAPIDAPI_KEY` only for local prototyping if you call RapidAPI directly from dev.
+
+5. Local testing:
+
+- Build the frontend: `npm run build`
+- Run the server locally: `npm start` (looks for `dist` and serves it)
+
+Notes:
+
+- This setup hides the RapidAPI key on the server and avoids CORS issues. It also makes it easy to add caching, rate-limiting, and logging.
+
 ## 📝 Notes
 
 - If you add/change `.env` while the dev server is running, restart it so Vite picks up new values.
